@@ -55,6 +55,10 @@ final class Model: ObservableObject {
         let signing = resolved.identity
         certificateNote = resolved.note
         certificateTrace = resolved.trace
+        // Also on disk: the card can be hard to read from a screenshot, and
+        // the file can be opened in Files or sent as is.
+        try? resolved.trace.write(to: documents.appendingPathComponent("אבחון.txt"),
+                                  atomically: true, encoding: .utf8)
         do {
             let server = try LocalServer(documents: documents, signing: signing)
             server.onFailure = { [weak self] text in
