@@ -19,6 +19,7 @@ final class Model: ObservableObject {
     @Published var certificateNote = "אין תעודה מקומית - התקנה מהדף כבויה"
     @Published var certificateTrace = ""
     @Published var serverNote = ""
+    @Published var documentsNote = ""
     private var server: LocalServer?
     private var retries = 0
 
@@ -26,8 +27,30 @@ final class Model: ObservableObject {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
+    /// A visible file, so the app's folder is never empty: an empty container
+    /// can stay hidden from Files and from a-Shell's picker.
+    func ensureVisibleFolder() {
+        let manager = FileManager.default
+        let marker = documents.appendingPathComponent("קרא אותי.txt")
+        guard !manager.fileExists(atPath: marker.path) else { return }
+        let text = """
+        התיקייה הזאת היא מה שהאפליקציה מגישה לרשת.
+
+        קבצי IPA שתשימו כאן יופיעו בדף של השרת, ואפשר יהיה להתקין אותם משם.
+        אפשר להעביר לכאן קבצים דרך קבצים ← באייפון שלי ← שרת IPA, או להעלות אותם מהדף.
+
+        הקובץ הזה קיים כדי שהתיקייה תופיע בקבצים גם כשהיא ריקה.
+        """
+        try? text.write(to: marker, atomically: true, encoding: .utf8)
+    }
+
     func start() {
         guard server == nil else { return }
+        ensureVisibleFolder()
+        let probe = documents.appendingPathComponent(".write-test")
+        let writable = (try? Data("x".utf8).write(to: probe)) != nil
+        try? FileManager.default.removeItem(at: probe)
+        documentsNote = "\(documents.path) - \(writable ? "כתיבה לתיקייה עובדת" : "כתיבה לתיקייה נכשלה")"
         let resolved = IdentityResolver.resolve(documents: documents)
         let signing = resolved.identity
         certificateNote = resolved.note
@@ -115,6 +138,12 @@ struct ContentView: View {
                             .textSelection(.enabled)
                     }
                     Text(model.certificateNote).font(.footnote).foregroundColor(model.secure ? .secondary : .orange)
+                    if !model.documentsNote.isEmpty {
+                        Text(model.documentsNote)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
                     if !model.serverNote.isEmpty {
                         Text(model.serverNote).font(.footnote).foregroundColor(.red)
                     }
