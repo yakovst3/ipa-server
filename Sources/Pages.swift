@@ -4,7 +4,7 @@ import Foundation
 /// button per file. Hebrew, right to left, no external assets.
 enum Pages {
     static func index(files: [(name: String, size: Int64, modified: Date)], address: String, installs: Bool,
-                      caAvailable: Bool, detail: String) -> String {
+                      caAvailable: Bool, caAddress: String, detail: String) -> String {
         let rows: String
         if files.isEmpty {
             rows = "<p class=\"empty\">אין כאן קובצי IPA עדיין. אפשר להעלות מהמחשב הזה, או להעביר לקבצים ← באייפון שלי ← שרת IPA.</p>"
@@ -63,7 +63,7 @@ enum Pages {
           <p class="sub" dir="ltr">\(escape(address)) \(escape(detail))</p>
 
         \(installs ? "" : "<div class=\"card warncard\">התקנה מהדף דורשת תעודה חתומה על ידי רשות מהימנה, ואין לאפליקציה כזו כרגע. אפשר להוריד את הקובץ ולהתקין אותו ב-altpair.</div>")
-        \(caAvailable ? "<div class=\"card\"><div class=\"name\">להפעיל התקנה מהדף</div><p class=\"hint\">במכשיר הזה: התקן את התעודה של השרת, ואז הפעל אמון מלא בהגדרות ← כללי ← אודות ← הגדרות אמון בתעודות. אחר כך ההתקנה תעבוד.</p><a class=\"install\" href=\"ca.mobileconfig\">התקן את התעודה</a></div>" : "")
+        \(caAvailable ? caCard(caAddress) : "")
           <div class="card">
         \(rows)
           </div>
@@ -93,6 +93,53 @@ enum Pages {
           x.send(f);
         };
         </script>
+        </body>
+        </html>
+        """
+    }
+
+    /// The one-tap certificate step. On the plain-HTTP companion it is the
+    /// first thing a new device sees; on the secure page it is the same card,
+    /// with the plain address as the way out of a certificate warning.
+    private static func caCard(_ caAddress: String) -> String {
+        let plain = caAddress.isEmpty ? "" : "<p class=\"hint\" dir=\"ltr\"><a href=\"\(caAddress)\">\(escape(caAddress))</a></p>"
+        return """
+        <div class="card"><div class="name">להפעיל התקנה מהדף</div>
+        <p class="hint">במכשיר הזה: התקן את התעודה של השרת, ואז הפעל אמון מלא בהגדרות ← כללי ← אודות ← הגדרות אמון בתעודות. אחר כך ההתקנה תעבוד.</p>
+        <a class="install" href="ca.mobileconfig">התקן את התעודה</a>
+        \(plain)</div>
+        """
+    }
+
+    /// The page the plain-HTTP companion serves: only the certificate, plus a
+    /// way on to the real page.
+    static func caOnly(secureAddress: String, detail: String) -> String {
+        """
+        <!doctype html>
+        <html lang="he" dir="rtl">
+        <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>שרת IPA — תעודה</title>
+        <style>
+          :root { color-scheme: light dark; }
+          body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 22px 18px 40px; background: #f6f5f2; color: #1c1c1e; }
+          h1 { font-size: 24px; margin: 0 0 6px; }
+          .card { background: #fff; border-radius: 14px; padding: 16px; margin: 16px 0; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+          .hint { color: #6b6b70; font-size: 14px; line-height: 1.6; margin: 8px 0 0; }
+          a.install { display: inline-block; text-decoration: none; font-size: 16px; font-weight: 600; padding: 12px 20px; border-radius: 12px; background: #0a6cff; color: #fff; }
+          a.plain { color: #0a6cff; word-break: break-all; }
+        </style>
+        </head>
+        <body>
+          <h1>שרת IPA — תעודת השרת</h1>
+          <p class="hint">כדי להתקין IPA מהדף, המכשיר הזה צריך לבטוח בתעודה של השרת. זה צעד חד-פעמי לכל מכשיר.</p>
+          <div class="card">
+            <a class="install" href="ca.mobileconfig">התקן את התעודה</a>
+            <p class="hint">אחרי ההתקנה: הגדרות ← כללי ← אודות ← הגדרות אמון בתעודות, והדלק אמון מלא. ב-iOS 18 ייתכן שצריך הפעלה מחדש של המכשיר.</p>
+            <p class="hint">ואז הדף עצמו: <a class="plain" dir="ltr" href="\(escape(secureAddress))">\(escape(secureAddress))</a></p>
+            <p class="hint" dir="ltr">\(escape(detail))</p>
+          </div>
         </body>
         </html>
         """

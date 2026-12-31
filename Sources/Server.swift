@@ -9,9 +9,14 @@ final class LocalServer {
     private let documents: URL
     private let signing: ServerIdentity?
     private var listener: NWListener?
+    /// In secure mode a second, plain listener serves only the CA profile, so
+    /// the first visit from a device that does not trust the certificate yet
+    /// works without a certificate warning.
+    private var plainListener: NWListener?
     private let queue = DispatchQueue(label: "ipa-server.listener")
     private(set) var port: UInt16 = 8080
     private(set) var address: String = ""
+    private(set) var caAddress: String = ""
     private(set) var secure = false
 
     init(documents: URL, signing: ServerIdentity? = nil) throws {
@@ -34,7 +39,7 @@ final class LocalServer {
         }
         let listener = try NWListener(using: parameters, on: port)
         listener.newConnectionHandler = { [weak self] connection in
-            self?.accept(connection)
+            self?.accept(connection, plain: false)
         }
         listener.stateUpdateHandler = { state in
             if case .failed(let error) = state {
@@ -47,25 +52,47 @@ final class LocalServer {
         self.port = port.rawValue
         if secure, let signing = signing {
             self.address = "https://\(signing.hostname):\(port.rawValue)/"
+            self.startPlainCompanion()
         } else {
             let ip = Self.wifiAddress() ?? "127.0.0.1"
             self.address = "http://\(ip):\(port.rawValue)/"
         }
     }
 
+    /// Plain HTTP on 8080, with exactly one job: hand over the CA profile.
+    private func startPlainCompanion() {
+        let plainPort = NWEndpoint.Port(rawValue: 8080)!
+        guard let listener = try? NWListener(using: .tcp, on: plainPort) else { return }
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.accept(connection, plain: true)
+        }
+        listener.stateUpdateHandler = { state in
+            if case .failed(let error) = state {
+                NSLog("plain listener failed: %@", "\(error)")
+            }
+        }
+        listener.start(queue: queue)
+        plainListener = listener
+        let ip = Self.wifiAddress() ?? "127.0.0.1"
+        caAddress = "http://\(ip):8080/"
+    }
+
     func stop() {
         listener?.cancel()
         listener = nil
+        plainListener?.cancel()
+        plainListener = nil
+        caAddress = ""
     }
 
     // MARK: - connections
 
-    private func accept(_ connection: NWConnection) {
+    private func accept(_ connection: NWConnection, plain: Bool) {
         connection.start(queue: queue)
-        receive(connection, buffer: Data())
+        receive(connection, buffer: Data(), plain: plain)
     }
 
-    private func receive(_ connection: NWConnection, buffer: Data) {
+    private func receive(_ connection: NWConnection, buffer: Data, plain: Bool) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] chunk, _, isComplete, error in
             guard let self = self else { return }
             var buffer = buffer
@@ -77,24 +104,24 @@ final class LocalServer {
             }
             if let request = HTTPRequest.parse(buffer) {
                 if request.needsBody, buffer.count < request.totalLength {
-                    self.receive(connection, buffer: buffer)
+                    self.receive(connection, buffer: buffer, plain: plain)
                     return
                 }
-                self.handle(request, on: connection)
+                self.handle(request, on: connection, plain: plain)
                 return
             }
             if isComplete {
                 connection.cancel()
                 return
             }
-            self.receive(connection, buffer: buffer)
+            self.receive(connection, buffer: buffer, plain: plain)
         }
     }
 
-    private func handle(_ request: HTTPRequest, on connection: NWConnection) {
+    private func handle(_ request: HTTPRequest, on connection: NWConnection, plain: Bool) {
         let response: HTTPResponse
         do {
-            response = try route(request)
+            response = try route(request, plain: plain)
         } catch {
             response = HTTPResponse.text(500, "שגיאה: \(error.localizedDescription)")
         }
@@ -105,11 +132,27 @@ final class LocalServer {
 
     // MARK: - routes
 
-    private func route(_ request: HTTPRequest) throws -> HTTPResponse {
+    private func route(_ request: HTTPRequest, plain: Bool) throws -> HTTPResponse {
         let path = request.path
+        if plain {
+            if request.method == "GET" && path == "/ca.mobileconfig" {
+                guard let profile = signing?.caProfile else {
+                    return HTTPResponse.text(404, "אין תעודה מקומית להתקין")
+                }
+                return HTTPResponse(status: 200, headers: [
+                    "Content-Type": "application/x-apple-aspen-config",
+                    "Content-Disposition": "attachment; filename=\"ipa-server-ca.mobileconfig\"",
+                ], body: profile)
+            }
+            if request.method == "GET" && (path == "/" || path == "/index.html") {
+                return HTTPResponse.html(Pages.caOnly(secureAddress: address, detail: signing?.detail ?? ""))
+            }
+            return HTTPResponse(status: 302, headers: ["Location": address], body: Data())
+        }
         if request.method == "GET" && (path == "/" || path == "/index.html") {
             return HTTPResponse.html(Pages.index(files: ipaFiles(), address: address, installs: secure,
-                                                 caAvailable: signing?.caProfile != nil, detail: signing?.detail ?? ""))
+                                                 caAvailable: signing?.caProfile != nil, caAddress: caAddress,
+                                                 detail: signing?.detail ?? ""))
         }
         if request.method == "POST" && path == "/upload" {
             guard let name = request.query["name"], !name.isEmpty else {
@@ -269,6 +312,7 @@ struct HTTPResponse {
     static func reason(_ status: Int) -> String {
         switch status {
         case 200: return "OK"
+        case 302: return "Found"
         case 400: return "Bad Request"
         case 404: return "Not Found"
         case 500: return "Internal Server Error"
