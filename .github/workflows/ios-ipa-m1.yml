@@ -1,0 +1,31 @@
+name: Build unsigned IPA (arm64 runner)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build
+        run: BUILD_NUMBER="${{ github.run_number }}" ./scripts/build.sh
+
+      - name: Inspect the bundle
+        run: |
+          unzip -l IPAServer-unsigned.ipa | head -20
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" build/Payload/IPAServer.app/Info.plist
+          otool -l build/Payload/IPAServer.app/IPAServer | grep -A3 LC_BUILD_VERSION | head -8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPAServer-unsigned
+          path: IPAServer-unsigned.ipa
