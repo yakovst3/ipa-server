@@ -21,6 +21,7 @@ xcrun --sdk iphoneos swiftc \
   "${SOURCES[@]}"
 
 cp "$ROOT/Sources/Info.plist" "$BUILD/Payload/IPAServer.app/Info.plist"
+cp "$ROOT"/Icons/*.png "$BUILD/Payload/IPAServer.app/"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$BUILD/Payload/IPAServer.app/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion $MIN_IOS" "$BUILD/Payload/IPAServer.app/Info.plist"
 
