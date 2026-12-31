@@ -84,12 +84,14 @@ enum Certificate {
     static let leafTag = "local.ipaserver.leaf".data(using: .utf8)!
 
     /// A local CA certificate (DER), created once and reused.
-    static func caCertificate(in folder: URL, trace: inout CertTrace) -> (certificate: Data, identity: SecIdentity)? {
+    static func caCertificate(in folder: URL, trace: inout CertTrace) -> (certificate: Data, identity: SecIdentity?)? {
         let file = folder.appendingPathComponent("ca.cer")
         if let data = try? Data(contentsOf: file) {
             trace.add("ca.cer on disk (\(data.count) bytes)")
-            if let certificate = SecCertificateCreateWithData(nil, data as CFData),
-               let identity = identity(for: certificate, tag: caTag, trace: &trace) {
+            if let certificate = SecCertificateCreateWithData(nil, data as CFData) {
+                // Only the CA's certificate is ever used: for the profile and
+                // for signing leaves. Its own identity is not required.
+                let identity = identity(for: certificate, tag: caTag, trace: &trace)
                 return (data, identity)
             }
             trace.add("cached ca.cer unusable, rebuilding")
@@ -109,7 +111,7 @@ enum Certificate {
             return nil
         }
         _ = store(certificate: certificate, label: name, trace: &trace)
-        guard let identity = identity(for: certificate, tag: caTag, trace: &trace) else { return nil }
+        let identity = identity(for: certificate, tag: caTag, trace: &trace)
         try? der.write(to: file, options: .atomic)
         trace.add("CA ready")
         return (der, identity)
