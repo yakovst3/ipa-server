@@ -38,6 +38,18 @@ enum IdentityResolver {
 
         let host = localHostName()
         trace.add("שם המכשיר: \(host)")
+
+        // An identity dropped into the folder by hand wins over generating one.
+        if let external = Certificate.fileIdentity(in: folder, trace: &trace) {
+            let profile = external.ca.map { Certificate.caProfile(caDER: $0, host: host) }
+            return IdentityResolution(
+                identity: ServerIdentity(identity: external.identity, hostname: host,
+                                         caProfile: profile, kind: "local-file",
+                                         detail: "תעודה מהקבצים: \(host)"),
+                note: "תעודה מהקבצים: \(host)",
+                trace: trace.text)
+        }
+
         if let leaf = Certificate.leaf(for: host, in: folder, trace: &trace),
            let ca = Certificate.caCertificate(in: folder, trace: &trace) {
             return IdentityResolution(

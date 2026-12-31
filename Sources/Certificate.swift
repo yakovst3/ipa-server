@@ -117,6 +117,33 @@ enum Certificate {
         return (der, identity)
     }
 
+    /// An identity supplied from outside, in Documents/.ipa-server:
+    /// `identity.p12` (leaf certificate + its private key, password `ipa`) and
+    /// `ca.cer` (the CA certificate, DER, for the profile the page hands out).
+    /// Loaded with SecPKCS12Import, so nothing here depends on the keychain
+    /// generating or pairing anything.
+    static func fileIdentity(in folder: URL, trace: inout CertTrace) -> (identity: SecIdentity, ca: Data?)? {
+        let p12 = folder.appendingPathComponent("identity.p12")
+        guard let data = try? Data(contentsOf: p12) else { return nil }
+        trace.add("נמצא identity.p12 (\(data.count) בייט)")
+        var items: CFArray?
+        let options = [kSecImportExportPassphrase as String: "ipa"] as CFDictionary
+        let status = SecPKCS12Import(data as CFData, options, &items)
+        guard status == errSecSuccess,
+              let list = items as? [[String: Any]],
+              let first = list.first,
+              let identity = first[kSecImportItemIdentity as String] else {
+            trace.add("טעינת identity.p12 נכשלה (סטטוס \(status))")
+            return nil
+        }
+        let ca = try? Data(contentsOf: folder.appendingPathComponent("ca.cer"))
+        if ca == nil {
+            trace.add("ca.cer חסר - הדף לא יציע את הפרופיל")
+        }
+        trace.add("זהות נטענה מהקבצים")
+        return (identity as! SecIdentity, ca)
+    }
+
     /// A leaf for one name or address, signed by the local CA.
     static func leaf(for host: String, in folder: URL, trace: inout CertTrace) -> (identity: SecIdentity, certificate: Data)? {
         guard let ca = caCertificate(in: folder, trace: &trace) else { return nil }
