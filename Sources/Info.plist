@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>IPAServer</string>
 	<key>CFBundleIdentifier</key>
-	<string>net.kfilter.ipaserver</string>
+	<string>local.ipaserver.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

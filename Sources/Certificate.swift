@@ -72,8 +72,8 @@ enum DER {
 /// phone's own `<name>.local`, or its LAN address. A local CA is created once
 /// and kept; a leaf is made for the current name and cached beside it.
 enum Certificate {
-    static let caTag = "net.kfilter.ipa-server.ca".data(using: .utf8)!
-    static let leafTag = "net.kfilter.ipa-server.leaf".data(using: .utf8)!
+    static let caTag = "local.ipaserver.ca".data(using: .utf8)!
+    static let leafTag = "local.ipaserver.leaf".data(using: .utf8)!
 
     /// A local CA certificate (DER), created once and reused.
     static func caCertificate(in folder: URL) -> (certificate: Data, identity: SecIdentity)? {
@@ -135,7 +135,7 @@ enum Certificate {
         \t\t\t<key>PayloadContent</key><data>\(base64)</data>
         \t\t\t<key>PayloadDescription</key><string>CA מקומי של שרת IPA</string>
         \t\t\t<key>PayloadDisplayName</key><string>IPA Server Local CA</string>
-        \t\t\t<key>PayloadIdentifier</key><string>net.kfilter.ipa-server.ca</string>
+        \t\t\t<key>PayloadIdentifier</key><string>local.ipaserver.ca</string>
         \t\t\t<key>PayloadType</key><string>com.apple.security.root</string>
         \t\t\t<key>PayloadUUID</key><string>\(uuid)</string>
         \t\t\t<key>PayloadVersion</key><integer>1</integer>
@@ -143,7 +143,7 @@ enum Certificate {
         \t</array>
         \t<key>PayloadDescription</key><string>מאפשר למכשיר הזה להתקין קבצים משרת IPA ב-\\(host)</string>
         \t<key>PayloadDisplayName</key><string>אמון בשרת IPA</string>
-        \t<key>PayloadIdentifier</key><string>net.kfilter.ipa-server</string>
+        \t<key>PayloadIdentifier</key><string>local.ipaserver</string>
         \t<key>PayloadOrganization</key><string>IPA Server</string>
         \t<key>PayloadRemovalDisallowed</key><false/>
         \t<key>PayloadType</key><string>Configuration</string>

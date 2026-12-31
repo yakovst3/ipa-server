@@ -1,17 +1,16 @@
 import Foundation
 import Security
 
-/// What the server signs with, and the name it is reachable at. Three modes,
+/// What the server signs with, and the name it is reachable at. Two modes,
 /// in the order they are tried:
 ///
-/// 1. `public` - a certificate for a public name that resolves to this phone
-///    (ipa.kfilter.net, Let's Encrypt, renewed by CI). Nothing to install on
-///    the target at all.
-/// 2. `local-name` - a self-signed certificate for the phone's own Bonjour
+/// 1. `local-name` - a self-signed certificate for the phone's own Bonjour
 ///    name (`<name>.local`), signed by the app's local CA. The target installs
-///    that CA once from the page.
-/// 3. `local-ip` - the same, for the phone's current LAN address, when the
+///    that CA once from the page. This is the only supported identity.
+/// 2. `local-ip` - the same, for the phone's current LAN address, when the
 ///    name cannot be resolved.
+///
+/// Nothing here reaches the internet or any public name.
 struct ServerIdentity {
     let identity: SecIdentity
     let hostname: String
@@ -24,13 +23,6 @@ enum IdentityResolver {
     static func resolve(documents: URL) -> ServerIdentity? {
         let folder = documents.appendingPathComponent(".ipa-server", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-
-        let store = CertStore(documents: documents)
-        if let loaded = store.cached() {
-            return ServerIdentity(identity: loaded.identity, hostname: loaded.hostname,
-                                  caProfile: nil, kind: "public",
-                                  detail: "תעודה ציבורית: \(loaded.hostname)")
-        }
 
         let host = localHostName()
         if let leaf = Certificate.leaf(for: host, in: folder),
