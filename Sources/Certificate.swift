@@ -160,7 +160,8 @@ enum Certificate {
     static func make(subject: String, issuer: String, subjectKey: SecKey, issuerKey: SecKey?,
                      issuerCertificate: Data? = nil, isCA: Bool, dns: [String], ips: [String],
                      days: Int, serial: Int) -> Data? {
-        guard let publicKey = SecKeyCopyExternalRepresentation(subjectKey, nil) as Data? else { return nil }
+        guard let publicKeyData = SecKeyCopyExternalRepresentation(subjectKey, nil) else { return nil }
+        let publicKey = publicKeyData as Data
         let algorithm = DER.sequence([DER.oid("1.2.840.10045.4.3.2")])
         let spki = DER.sequence([
             DER.sequence([DER.oid("1.2.840.10045.2.1"), DER.oid("1.2.840.10045.3.1.7")]),
@@ -212,9 +213,10 @@ enum Certificate {
             extensionBlock,
         ])
 
-        guard let signingKey = issuerKey ?? subjectKey as SecKey?,
-              let signature = SecKeyCreateSignature(signingKey, .ecdsaSignatureMessageX962SHA256,
-                                                    tbs as CFData, nil) as Data? else { return nil }
+        let signingKey: SecKey = issuerKey ?? subjectKey
+        guard let signatureData = SecKeyCreateSignature(signingKey, .ecdsaSignatureMessageX962SHA256,
+                                                        tbs as CFData, nil) else { return nil }
+        let signature = signatureData as Data
         return DER.sequence([tbs, algorithm, DER.bitString(signature)])
     }
 
@@ -256,7 +258,8 @@ enum Certificate {
 
     static func identity(for certificate: SecCertificate, tag: Data) -> SecIdentity? {
         var identity: SecIdentity?
-        if SecIdentityCreateWithCertificate(nil, certificate, &identity) == errSecSuccess, let identity = identity {
+        if SecIdentityCreateWithCertificate(nil as CFTypeRef?, certificate, &identity) == errSecSuccess,
+           let identity = identity {
             return identity
         }
         // Fall back to the keychain's own pairing of certificate and key.
