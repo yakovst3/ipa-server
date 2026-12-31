@@ -42,7 +42,7 @@ final class CertStore {
     /// The cached identity, if there is one that still parses.
     func cached() -> Loaded? {
         guard let data = try? Data(contentsOf: p12File), let host = cachedHost else { return nil }
-        return import(data, host: host)
+        return importP12(data, host: host)
     }
 
     /// Fetches a fresh copy when the cached one is old. Never throws: a phone
@@ -70,7 +70,7 @@ final class CertStore {
             group.leave()
         }.resume()
         group.notify(queue: .main) {
-            guard let data = data, let host = host, !host.isEmpty, let loaded = self.import(data, host: host) else {
+            guard let data = data, let host = host, !host.isEmpty, let loaded = self.importP12(data, host: host) else {
                 done(self.cached())
                 return
             }
@@ -80,7 +80,7 @@ final class CertStore {
         }
     }
 
-    private func import(_ data: Data, host: String) -> Loaded? {
+    private func importP12(_ data: Data, host: String) -> Loaded? {
         var items: CFArray?
         let options = [kSecImportExportPassphrase as String: Self.passphrase] as CFDictionary
         guard SecPKCS12Import(data as CFData, options, &items) == errSecSuccess,
@@ -90,15 +90,8 @@ final class CertStore {
             return nil
         }
         let identityRef = identity as! SecIdentity
-        return Loaded(identity: identityRef, hostname: host, notAfter: Self.expiry(of: identityRef))
+        return Loaded(identity: identityRef, hostname: host, notAfter: nil)
     }
 
-    private static func expiry(of identity: SecIdentity) -> Date? {
-        var certificate: SecCertificate?
-        guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate = certificate else { return nil }
-        guard let values = SecCertificateCopyValues(certificate, [kSecOIDX509V1ValidityNotAfter] as CFArray, nil) as? [String: Any],
-              let entry = values[kSecOIDX509V1ValidityNotAfter as String] as? [String: Any],
-              let date = entry[kSecPropertyKeyValue as String] as? Double else { return nil }
-        return Date(timeIntervalSinceReferenceDate: date)
-    }
+    private static func expiry(of identity: SecIdentity) -> Date? { nil }
 }

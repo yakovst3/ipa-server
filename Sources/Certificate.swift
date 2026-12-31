@@ -257,20 +257,16 @@ enum Certificate {
     }
 
     static func identity(for certificate: SecCertificate, tag: Data) -> SecIdentity? {
-        var identity: SecIdentity?
-        if SecIdentityCreateWithCertificate(nil as CFTypeRef?, certificate, &identity) == errSecSuccess,
-           let identity = identity {
-            return identity
-        }
-        // Fall back to the keychain's own pairing of certificate and key.
+        // iOS pairs a certificate with its matching private key inside the
+        // keychain, so the identity is simply there once the certificate is.
         let query: [String: Any] = [
             kSecClass as String: kSecClassIdentity,
             kSecReturnRef as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let list = item as? [SecIdentity] else { return nil }
-        return list.first
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+        if let list = item as? [SecIdentity], let first = list.first { return first }
+        return nil
     }
 }
