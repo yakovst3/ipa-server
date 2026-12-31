@@ -68,6 +68,14 @@ enum DER {
     }
 }
 
+/// What one attempt did, step by step, so the app can say why there is no
+/// certificate instead of only that there is none.
+struct CertTrace {
+    private(set) var steps: [String] = []
+    mutating func add(_ step: String) { steps.append(step) }
+    var text: String { steps.joined(separator: "\n") }
+}
+
 /// Self-signed identities for a name that no CA will ever issue for: the
 /// phone's own `<name>.local`, or its LAN address. A local CA is created once
 /// and kept; a leaf is made for the current name and cached beside it.
@@ -76,46 +84,68 @@ enum Certificate {
     static let leafTag = "local.ipaserver.leaf".data(using: .utf8)!
 
     /// A local CA certificate (DER), created once and reused.
-    static func caCertificate(in folder: URL) -> (certificate: Data, identity: SecIdentity)? {
+    static func caCertificate(in folder: URL, trace: inout CertTrace) -> (certificate: Data, identity: SecIdentity)? {
         let file = folder.appendingPathComponent("ca.cer")
-        if let data = try? Data(contentsOf: file),
-           let certificate = SecCertificateCreateWithData(nil, data as CFData),
-           let identity = identity(for: certificate, tag: caTag) {
-            return (data, identity)
+        if let data = try? Data(contentsOf: file) {
+            trace.add("ca.cer on disk (\(data.count) bytes)")
+            if let certificate = SecCertificateCreateWithData(nil, data as CFData),
+               let identity = identity(for: certificate, tag: caTag, trace: &trace) {
+                return (data, identity)
+            }
+            trace.add("cached ca.cer unusable, rebuilding")
+        } else {
+            trace.add("no ca.cer on disk")
         }
-        guard let key = key(tag: caTag, create: true) else { return nil }
+        guard let key = key(tag: caTag, create: true, trace: &trace) else { return nil }
         let name = "IPA Server Local CA"
         guard let der = make(subject: name, issuer: name, subjectKey: key, issuerKey: key,
-                             isCA: true, dns: [], ips: [], days: 3650, serial: 1) else { return nil }
-        guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else { return nil }
-        _ = store(certificate: certificate, label: name)
-        guard let identity = identity(for: certificate, tag: caTag) else { return nil }
+                             isCA: true, dns: [], ips: [], days: 3650, serial: 1) else {
+            trace.add("DER build failed for CA")
+            return nil
+        }
+        trace.add("CA DER built (\(der.count) bytes)")
+        guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
+            trace.add("iOS rejected the CA DER")
+            return nil
+        }
+        _ = store(certificate: certificate, label: name, trace: &trace)
+        guard let identity = identity(for: certificate, tag: caTag, trace: &trace) else { return nil }
         try? der.write(to: file, options: .atomic)
+        trace.add("CA ready")
         return (der, identity)
     }
 
     /// A leaf for one name or address, signed by the local CA.
-    static func leaf(for host: String, in folder: URL) -> (identity: SecIdentity, certificate: Data)? {
-        guard let ca = caCertificate(in: folder) else { return nil }
+    static func leaf(for host: String, in folder: URL, trace: inout CertTrace) -> (identity: SecIdentity, certificate: Data)? {
+        guard let ca = caCertificate(in: folder, trace: &trace) else { return nil }
         let safe = host.replacingOccurrences(of: ".", with: "_").replacingOccurrences(of: ":", with: "_")
         let file = folder.appendingPathComponent("leaf-\(safe).cer")
         if let data = try? Data(contentsOf: file),
            let certificate = SecCertificateCreateWithData(nil, data as CFData),
-           let identity = identity(for: certificate, tag: leafTag) {
+           let identity = identity(for: certificate, tag: leafTag, trace: &trace) {
+            trace.add("leaf on disk for \(host)")
             return (identity, data)
         }
-        guard let key = key(tag: leafTag, create: true) else { return nil }
+        guard let key = key(tag: leafTag, create: true, trace: &trace) else { return nil }
         let isIP = host.first(where: { $0.isNumber || $0 == "." }) != nil && !host.contains(".local")
         guard let der = make(subject: host, issuer: "IPA Server Local CA",
                              subjectKey: key, issuerKey: nil, issuerCertificate: ca.certificate,
                              isCA: false,
                              dns: isIP ? [] : [host],
                              ips: isIP ? [host] : [],
-                             days: 397, serial: Int(Date().timeIntervalSince1970)) else { return nil }
-        guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else { return nil }
-        _ = store(certificate: certificate, label: host)
-        guard let identity = identity(for: certificate, tag: leafTag) else { return nil }
+                             days: 397, serial: Int(Date().timeIntervalSince1970)) else {
+            trace.add("DER build failed for \(host)")
+            return nil
+        }
+        trace.add("leaf DER built for \(host) (\(der.count) bytes)")
+        guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
+            trace.add("iOS rejected the leaf DER")
+            return nil
+        }
+        _ = store(certificate: certificate, label: host, trace: &trace)
+        guard let identity = identity(for: certificate, tag: leafTag, trace: &trace) else { return nil }
         try? der.write(to: file, options: .atomic)
+        trace.add("leaf ready for \(host)")
         return (identity, der)
     }
 
@@ -222,7 +252,7 @@ enum Certificate {
 
     // MARK: - keys and identities
 
-    static func key(tag: Data, create: Bool) -> SecKey? {
+    static func key(tag: Data, create: Bool, trace: inout CertTrace) -> SecKey? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
             kSecAttrApplicationTag as String: tag,
@@ -230,43 +260,88 @@ enum Certificate {
             kSecReturnRef as String: true,
         ]
         var item: CFTypeRef?
-        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let key = item {
+        let found = SecItemCopyMatching(query as CFDictionary, &item)
+        if found == errSecSuccess, let key = item {
+            trace.add("key \(tagString(tag)) found")
             return (key as! SecKey)
         }
-        guard create else { return nil }
+        guard create else {
+            trace.add("key \(tagString(tag)) missing (\(found))")
+            return nil
+        }
         let attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
             kSecAttrKeySizeInBits as String: 256,
             kSecPrivateKeyAttrs as String: [
                 kSecAttrIsPermanent as String: true,
                 kSecAttrApplicationTag as String: tag,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             ],
         ]
         var error: Unmanaged<CFError>?
-        return SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        let created = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        if let created = created {
+            trace.add("key \(tagString(tag)) created")
+            return created
+        }
+        let reason = error?.takeRetainedValue().localizedDescription ?? "no CFError"
+        trace.add("key \(tagString(tag)) creation failed: \(reason)")
+        return nil
     }
 
-    static func store(certificate: SecCertificate, label: String) -> Bool {
+    static func tagString(_ tag: Data) -> String {
+        String(decoding: tag, as: UTF8.self)
+    }
+
+    static func store(certificate: SecCertificate, label: String, trace: inout CertTrace) -> Bool {
         let add: [String: Any] = [
             kSecClass as String: kSecClassCertificate,
             kSecValueRef as String: certificate,
             kSecAttrLabel as String: label,
         ]
         let status = SecItemAdd(add as CFDictionary, nil)
-        return status == errSecSuccess || status == errSecDuplicateItem
+        if status == errSecSuccess || status == errSecDuplicateItem {
+            trace.add("certificate \(label) stored (\(status))")
+            return true
+        }
+        trace.add("certificate \(label) store failed with status \(status)")
+        return false
     }
 
-    static func identity(for certificate: SecCertificate, tag: Data) -> SecIdentity? {
-        // iOS pairs a certificate with its matching private key inside the
-        // keychain, so the identity is simply there once the certificate is.
+    /// The keychain's pairing of that exact certificate with its private key.
+    /// iOS pairs by public key, and the pairing can lag a moment behind the
+    /// add, so this waits briefly and then compares certificate bytes.
+    static func identity(for certificate: SecCertificate, tag: Data, trace: inout CertTrace) -> SecIdentity? {
+        let wanted = SecCertificateCopyData(certificate) as Data
         let query: [String: Any] = [
             kSecClass as String: kSecClassIdentity,
             kSecReturnRef as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-        if let list = item as? [SecIdentity], let first = list.first { return first }
+        var lastStatus: OSStatus = errSecItemNotFound
+        for attempt in 0..<12 {
+            var item: CFTypeRef?
+            lastStatus = SecItemCopyMatching(query as CFDictionary, &item)
+            if lastStatus == errSecSuccess, let list = item as? [SecIdentity] {
+                for candidate in list {
+                    var paired: SecCertificate?
+                    guard SecIdentityCopyCertificate(candidate, &paired) == errSecSuccess,
+                          let paired = paired else { continue }
+                    if (SecCertificateCopyData(paired) as Data) == wanted {
+                        trace.add("identity for \(tagString(tag)) paired on try \(attempt + 1)")
+                        return candidate
+                    }
+                }
+                trace.add("identity query ok, \(list.count) identities, none match \(tagString(tag))")
+                return nil
+            }
+            if lastStatus != errSecItemNotFound {
+                trace.add("identity query status \(lastStatus)")
+                return nil
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        trace.add("identity for \(tagString(tag)) never appeared (\(lastStatus))")
         return nil
     }
 }

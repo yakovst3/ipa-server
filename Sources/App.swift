@@ -17,7 +17,9 @@ final class Model: ObservableObject {
     @Published var error = ""
     @Published var secure = false
     @Published var certificateNote = "אין תעודה מקומית - התקנה מהדף כבויה"
+    @Published var certificateTrace = ""
     private var server: LocalServer?
+    private var retries = 0
 
     var documents: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -25,7 +27,10 @@ final class Model: ObservableObject {
 
     func start() {
         guard server == nil else { return }
-        let signing = IdentityResolver.resolve(documents: documents)
+        let resolved = IdentityResolver.resolve(documents: documents)
+        let signing = resolved.identity
+        certificateNote = resolved.note
+        certificateTrace = resolved.trace
         do {
             let server = try LocalServer(documents: documents, signing: signing)
             try server.start()
@@ -34,14 +39,28 @@ final class Model: ObservableObject {
             secure = server.secure
             running = true
             error = ""
-            if let signing = signing {
-                certificateNote = signing.detail
-            }
             refresh()
         } catch {
             self.error = error.localizedDescription
             running = false
+            return
         }
+        // The keychain pairs a certificate with its key a moment after the
+        // add, so a first launch can miss it. Two quiet retries cost nothing.
+        if signing == nil && retries < 2 {
+            retries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self = self, !self.secure else { return }
+                self.stop()
+                self.start()
+            }
+        }
+    }
+
+    func retry() {
+        retries = 0
+        stop()
+        start()
     }
 
     func stop() {
@@ -92,6 +111,13 @@ struct ContentView: View {
                             .textSelection(.enabled)
                     }
                     Text(model.certificateNote).font(.footnote).foregroundColor(model.secure ? .secondary : .orange)
+                    if !model.secure {
+                        Button("בדוק תעודה שוב") { model.retry() }
+                        Text(model.certificateTrace)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
                     if !model.error.isEmpty {
                         Text(model.error).font(.footnote).foregroundColor(.red)
                     }

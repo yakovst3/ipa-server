@@ -19,27 +19,52 @@ struct ServerIdentity {
     let detail: String
 }
 
+/// The answer to "what can this app sign with", including why it has nothing.
+struct IdentityResolution {
+    let identity: ServerIdentity?
+    let note: String
+    let trace: String
+}
+
 enum IdentityResolver {
-    static func resolve(documents: URL) -> ServerIdentity? {
+    static func resolve(documents: URL) -> IdentityResolution {
+        var trace = CertTrace()
         let folder = documents.appendingPathComponent(".ipa-server", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            trace.add("folder create failed: \(error.localizedDescription)")
+        }
 
         let host = localHostName()
-        if let leaf = Certificate.leaf(for: host, in: folder),
-           let ca = Certificate.caCertificate(in: folder) {
-            return ServerIdentity(identity: leaf.identity, hostname: host,
-                                  caProfile: Certificate.caProfile(caDER: ca.certificate, host: host),
-                                  kind: "local-name", detail: "תעודה מקומית: \(host)")
+        trace.add("device name: \(host)")
+        if let leaf = Certificate.leaf(for: host, in: folder, trace: &trace),
+           let ca = Certificate.caCertificate(in: folder, trace: &trace) {
+            return IdentityResolution(
+                identity: ServerIdentity(identity: leaf.identity, hostname: host,
+                                         caProfile: Certificate.caProfile(caDER: ca.certificate, host: host),
+                                         kind: "local-name", detail: "תעודה מקומית: \(host)"),
+                note: "תעודה מקומית: \(host)",
+                trace: trace.text)
         }
 
+        trace.add("name mode failed, trying the Wi-Fi address")
         if let address = LocalServer.wifiAddress(),
-           let leaf = Certificate.leaf(for: address, in: folder),
-           let ca = Certificate.caCertificate(in: folder) {
-            return ServerIdentity(identity: leaf.identity, hostname: address,
-                                  caProfile: Certificate.caProfile(caDER: ca.certificate, host: address),
-                                  kind: "local-ip", detail: "תעודה מקומית: \(address)")
+           let leaf = Certificate.leaf(for: address, in: folder, trace: &trace),
+           let ca = Certificate.caCertificate(in: folder, trace: &trace) {
+            return IdentityResolution(
+                identity: ServerIdentity(identity: leaf.identity, hostname: address,
+                                         caProfile: Certificate.caProfile(caDER: ca.certificate, host: address),
+                                         kind: "local-ip", detail: "תעודה מקומית: \(address)"),
+                note: "תעודה מקומית: \(address)",
+                trace: trace.text)
         }
-        return nil
+        if LocalServer.wifiAddress() == nil {
+            trace.add("no Wi-Fi address (en0 has no IPv4)")
+        }
+        return IdentityResolution(identity: nil,
+                                  note: "אין תעודה מקומית - התקנה מהדף כבויה. הפירוט למטה.",
+                                  trace: trace.text)
     }
 
     /// The name the phone answers to on the local network, as mDNS publishes
