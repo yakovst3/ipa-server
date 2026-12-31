@@ -18,6 +18,7 @@ final class Model: ObservableObject {
     @Published var secure = false
     @Published var certificateNote = "אין תעודה מקומית - התקנה מהדף כבויה"
     @Published var certificateTrace = ""
+    @Published var serverNote = ""
     private var server: LocalServer?
     private var retries = 0
 
@@ -33,6 +34,9 @@ final class Model: ObservableObject {
         certificateTrace = resolved.trace
         do {
             let server = try LocalServer(documents: documents, signing: signing)
+            server.onFailure = { [weak self] text in
+                DispatchQueue.main.async { self?.serverNote = text }
+            }
             try server.start()
             self.server = server
             address = server.address
@@ -111,6 +115,9 @@ struct ContentView: View {
                             .textSelection(.enabled)
                     }
                     Text(model.certificateNote).font(.footnote).foregroundColor(model.secure ? .secondary : .orange)
+                    if !model.serverNote.isEmpty {
+                        Text(model.serverNote).font(.footnote).foregroundColor(.red)
+                    }
                     if !model.secure {
                         Button("בדוק תעודה שוב") { model.retry() }
                         Text(model.certificateTrace)

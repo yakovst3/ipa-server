@@ -18,6 +18,9 @@ final class LocalServer {
     private(set) var address: String = ""
     private(set) var caAddress: String = ""
     private(set) var secure = false
+    /// Called on the listener queue when the OS refuses the port or the TLS
+    /// handshake setup, so the screen can say what happened.
+    var onFailure: ((String) -> Void)?
 
     init(documents: URL, signing: ServerIdentity? = nil) throws {
         self.documents = documents
@@ -41,9 +44,10 @@ final class LocalServer {
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection, plain: false)
         }
-        listener.stateUpdateHandler = { state in
+        listener.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state {
                 NSLog("listener failed: %@", "\(error)")
+                self?.onFailure?("האזנה על פורט \(port.rawValue) נכשלה: \(error)")
             }
         }
         listener.start(queue: queue)
@@ -66,9 +70,10 @@ final class LocalServer {
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection, plain: true)
         }
-        listener.stateUpdateHandler = { state in
+        listener.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state {
                 NSLog("plain listener failed: %@", "\(error)")
+                self?.onFailure?("האזנה על פורט 8080 נכשלה: \(error)")
             }
         }
         listener.start(queue: queue)

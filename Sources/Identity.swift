@@ -33,11 +33,11 @@ enum IdentityResolver {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            trace.add("folder create failed: \(error.localizedDescription)")
+            trace.add("יצירת התיקייה נכשלה: \(error.localizedDescription)")
         }
 
         let host = localHostName()
-        trace.add("device name: \(host)")
+        trace.add("שם המכשיר: \(host)")
         if let leaf = Certificate.leaf(for: host, in: folder, trace: &trace),
            let ca = Certificate.caCertificate(in: folder, trace: &trace) {
             return IdentityResolution(
@@ -48,7 +48,7 @@ enum IdentityResolver {
                 trace: trace.text)
         }
 
-        trace.add("name mode failed, trying the Wi-Fi address")
+        trace.add("מצב שם נכשל - מנסה את כתובת ה-Wi-Fi")
         if let address = LocalServer.wifiAddress(),
            let leaf = Certificate.leaf(for: address, in: folder, trace: &trace),
            let ca = Certificate.caCertificate(in: folder, trace: &trace) {
@@ -60,7 +60,7 @@ enum IdentityResolver {
                 trace: trace.text)
         }
         if LocalServer.wifiAddress() == nil {
-            trace.add("no Wi-Fi address (en0 has no IPv4)")
+            trace.add("אין כתובת Wi-Fi (ל-en0 אין IPv4)")
         }
         return IdentityResolution(identity: nil,
                                   note: "אין תעודה מקומית - התקנה מהדף כבויה. הפירוט למטה.",

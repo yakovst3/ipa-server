@@ -87,33 +87,33 @@ enum Certificate {
     static func caCertificate(in folder: URL, trace: inout CertTrace) -> (certificate: Data, identity: SecIdentity?)? {
         let file = folder.appendingPathComponent("ca.cer")
         if let data = try? Data(contentsOf: file) {
-            trace.add("ca.cer on disk (\(data.count) bytes)")
+            trace.add("ca.cer בדיסק (\(data.count) בייט)")
             if let certificate = SecCertificateCreateWithData(nil, data as CFData) {
                 // Only the CA's certificate is ever used: for the profile and
                 // for signing leaves. Its own identity is not required.
                 let identity = identity(for: certificate, tag: caTag, trace: &trace)
                 return (data, identity)
             }
-            trace.add("cached ca.cer unusable, rebuilding")
+            trace.add("ca.cer שמור אינו שמיש - בונה מחדש")
         } else {
-            trace.add("no ca.cer on disk")
+            trace.add("אין ca.cer בדיסק")
         }
         guard let key = key(tag: caTag, create: true, trace: &trace) else { return nil }
         let name = "IPA Server Local CA"
         guard let der = make(subject: name, issuer: name, subjectKey: key, issuerKey: key,
                              isCA: true, dns: [], ips: [], days: 3650, serial: 1) else {
-            trace.add("DER build failed for CA")
+            trace.add("בניית DER ל-CA נכשלה")
             return nil
         }
-        trace.add("CA DER built (\(der.count) bytes)")
+        trace.add("DER ל-CA נבנה (\(der.count) בייט)")
         guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
-            trace.add("iOS rejected the CA DER")
+            trace.add("iOS דחה את ה-DER של ה-CA")
             return nil
         }
         _ = store(certificate: certificate, label: name, trace: &trace)
         let identity = identity(for: certificate, tag: caTag, trace: &trace)
         try? der.write(to: file, options: .atomic)
-        trace.add("CA ready")
+        trace.add("ה-CA מוכן")
         return (der, identity)
     }
 
@@ -125,7 +125,7 @@ enum Certificate {
         if let data = try? Data(contentsOf: file),
            let certificate = SecCertificateCreateWithData(nil, data as CFData),
            let identity = identity(for: certificate, tag: leafTag, trace: &trace) {
-            trace.add("leaf on disk for \(host)")
+            trace.add("עלה שמור בדיסק ל-\(host)")
             return (identity, data)
         }
         guard let key = key(tag: leafTag, create: true, trace: &trace) else { return nil }
@@ -136,18 +136,18 @@ enum Certificate {
                              dns: isIP ? [] : [host],
                              ips: isIP ? [host] : [],
                              days: 397, serial: Int(Date().timeIntervalSince1970)) else {
-            trace.add("DER build failed for \(host)")
+            trace.add("בניית DER לעלה נכשלה (\(host))")
             return nil
         }
-        trace.add("leaf DER built for \(host) (\(der.count) bytes)")
+        trace.add("DER לעלה נבנה ל-\(host) (\(der.count) בייט)")
         guard let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
-            trace.add("iOS rejected the leaf DER")
+            trace.add("iOS דחה את ה-DER של העלה")
             return nil
         }
         _ = store(certificate: certificate, label: host, trace: &trace)
         guard let identity = identity(for: certificate, tag: leafTag, trace: &trace) else { return nil }
         try? der.write(to: file, options: .atomic)
-        trace.add("leaf ready for \(host)")
+        trace.add("העלה מוכן ל-\(host)")
         return (identity, der)
     }
 
@@ -264,11 +264,11 @@ enum Certificate {
         var item: CFTypeRef?
         let found = SecItemCopyMatching(query as CFDictionary, &item)
         if found == errSecSuccess, let key = item {
-            trace.add("key \(tagString(tag)) found")
+            trace.add("מפתח \(tagString(tag)) נמצא")
             return (key as! SecKey)
         }
         guard create else {
-            trace.add("key \(tagString(tag)) missing (\(found))")
+            trace.add("מפתח \(tagString(tag)) חסר (סטטוס \(found))")
             return nil
         }
         let attributes: [String: Any] = [
@@ -283,11 +283,11 @@ enum Certificate {
         var error: Unmanaged<CFError>?
         let created = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
         if let created = created {
-            trace.add("key \(tagString(tag)) created")
+            trace.add("מפתח \(tagString(tag)) נוצר")
             return created
         }
         let reason = error?.takeRetainedValue().localizedDescription ?? "no CFError"
-        trace.add("key \(tagString(tag)) creation failed: \(reason)")
+        trace.add("יצירת מפתח \(tagString(tag)) נכשלה: \(reason)")
         return nil
     }
 
@@ -303,10 +303,10 @@ enum Certificate {
         ]
         let status = SecItemAdd(add as CFDictionary, nil)
         if status == errSecSuccess || status == errSecDuplicateItem {
-            trace.add("certificate \(label) stored (\(status))")
+            trace.add("תעודה \(label) נשמרה (סטטוס \(status))")
             return true
         }
-        trace.add("certificate \(label) store failed with status \(status)")
+        trace.add("שמירת תעודה \(label) נכשלה, סטטוס \(status)")
         return false
     }
 
@@ -330,20 +330,20 @@ enum Certificate {
                     guard SecIdentityCopyCertificate(candidate, &paired) == errSecSuccess,
                           let paired = paired else { continue }
                     if (SecCertificateCopyData(paired) as Data) == wanted {
-                        trace.add("identity for \(tagString(tag)) paired on try \(attempt + 1)")
+                        trace.add("זהות ל-\(tagString(tag)) נוצרה בניסיון \(attempt + 1)")
                         return candidate
                     }
                 }
-                trace.add("identity query ok, \(list.count) identities, none match \(tagString(tag))")
+                trace.add("שאילתת זהויות עבדה: \(list.count) זהויות, אף אחת לא מתאימה ל-\(tagString(tag))")
                 return nil
             }
             if lastStatus != errSecItemNotFound {
-                trace.add("identity query status \(lastStatus)")
+                trace.add("שאילתת זהויות החזירה סטטוס \(lastStatus)")
                 return nil
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        trace.add("identity for \(tagString(tag)) never appeared (\(lastStatus))")
+        trace.add("זהות ל-\(tagString(tag)) לא הופיעה (סטטוס \(lastStatus))")
         return nil
     }
 }
