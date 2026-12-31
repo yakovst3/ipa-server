@@ -1,23 +1,38 @@
 import Foundation
 import Network
+import Security
 
 /// A very small HTTP/1.1 server: one request per connection, `Connection: close`.
 /// It serves the page, the files in Documents, the install manifests and takes
 /// uploads. Nothing else.
 final class LocalServer {
     private let documents: URL
+    private let signing: ServerIdentity?
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "ipa-server.listener")
     private(set) var port: UInt16 = 8080
     private(set) var address: String = ""
+    private(set) var secure = false
 
-    init(documents: URL) throws {
+    init(documents: URL, signing: ServerIdentity? = nil) throws {
         self.documents = documents
+        self.signing = signing
     }
 
     func start() throws {
-        let port = NWEndpoint.Port(rawValue: 8080)!
-        let listener = try NWListener(using: .tcp, on: port)
+        let secure = signing != nil
+        let port = NWEndpoint.Port(rawValue: secure ? 8443 : 8080)!
+        let parameters: NWParameters
+        if secure, let signing = signing {
+            let tls = NWProtocolTLS.Options()
+            if let secIdentity = sec_identity_create(signing.identity) {
+                sec_protocol_options_set_local_identity(tls.securityProtocolOptions, secIdentity)
+            }
+            parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        } else {
+            parameters = NWParameters(tls: nil, tcp: NWProtocolTCP.Options())
+        }
+        let listener = try NWListener(using: parameters, on: port)
         listener.newConnectionHandler = { [weak self] connection in
             self?.accept(connection)
         }
@@ -28,9 +43,14 @@ final class LocalServer {
         }
         listener.start(queue: queue)
         self.listener = listener
-        let ip = Self.wifiAddress() ?? "127.0.0.1"
+        self.secure = secure
         self.port = port.rawValue
-        self.address = "http://\(ip):\(port.rawValue)/"
+        if secure, let signing = signing {
+            self.address = "https://\(signing.hostname):\(port.rawValue)/"
+        } else {
+            let ip = Self.wifiAddress() ?? "127.0.0.1"
+            self.address = "http://\(ip):\(port.rawValue)/"
+        }
     }
 
     func stop() {
@@ -88,7 +108,8 @@ final class LocalServer {
     private func route(_ request: HTTPRequest) throws -> HTTPResponse {
         let path = request.path
         if request.method == "GET" && (path == "/" || path == "/index.html") {
-            return HTTPResponse.html(Pages.index(files: ipaFiles(), address: address))
+            return HTTPResponse.html(Pages.index(files: ipaFiles(), address: address, installs: secure,
+                                                 caAvailable: signing?.caProfile != nil, detail: signing?.detail ?? ""))
         }
         if request.method == "POST" && path == "/upload" {
             guard let name = request.query["name"], !name.isEmpty else {
@@ -101,6 +122,15 @@ final class LocalServer {
             let target = documents.appendingPathComponent(safe)
             try request.body.write(to: target, options: .atomic)
             return HTTPResponse.json(200, ["saved": safe, "bytes": "\(request.body.count)"])
+        }
+        if request.method == "GET" && path == "/ca.mobileconfig" {
+            guard let profile = signing?.caProfile else {
+                return HTTPResponse.text(404, "אין תעודה מקומית להתקין")
+            }
+            return HTTPResponse(status: 200, headers: [
+                "Content-Type": "application/x-apple-aspen-config",
+                "Content-Disposition": "attachment; filename=\"ipa-server-ca.mobileconfig\"",
+            ], body: profile)
         }
         if request.method == "GET" && path.hasPrefix("/files/") {
             let name = (String(path.dropFirst("/files/".count)).removingPercentEncoding ?? "")

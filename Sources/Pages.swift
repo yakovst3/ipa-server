@@ -3,7 +3,8 @@ import Foundation
 /// The one page: the IPAs in the folder, an upload button, and an install
 /// button per file. Hebrew, right to left, no external assets.
 enum Pages {
-    static func index(files: [(name: String, size: Int64, modified: Date)], address: String) -> String {
+    static func index(files: [(name: String, size: Int64, modified: Date)], address: String, installs: Bool,
+                      caAvailable: Bool, detail: String) -> String {
         let rows: String
         if files.isEmpty {
             rows = "<p class=\"empty\">אין כאן קובצי IPA עדיין. אפשר להעלות מהמחשב הזה, או להעביר לקבצים ← באייפון שלי ← שרת IPA.</p>"
@@ -13,11 +14,14 @@ enum Pages {
                 let manifest = "\(address)install/\(encoded)"
                 let manifestEncoded = manifest.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? manifest
                 let size = ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file)
+                let installButton = installs
+                    ? "<a class=\"install\" href=\"itms-services://?action=download-manifest&amp;url=\(manifestEncoded)\">התקן</a>"
+                    : ""
                 return """
                 <div class="row">
                   <div class="meta"><div class="name">\(escape(file.name))</div><div class="sub">\(size)</div></div>
                   <div class="actions">
-                    <a class="install" href="itms-services://?action=download-manifest&amp;url=\(manifestEncoded)">התקן</a>
+                    \(installButton)
                     <a class="download" href="files/\(encoded)">הורד</a>
                   </div>
                 </div>
@@ -50,12 +54,16 @@ enum Pages {
           button:disabled { background: #b9c8e0; }
           #stage { font-size: 14px; color: #6b6b70; margin-top: 10px; min-height: 20px; }
           .hint { color: #6b6b70; font-size: 13px; line-height: 1.5; margin-top: 10px; }
+          .warncard { background: #fff6e5; color: #7a5a00; font-size: 14px; line-height: 1.5; }
         </style>
         </head>
         <body>
           <h1>שרת IPA</h1>
           <p class="sub">קבצים מהמכשיר שמריץ את האפליקציה, לרשת המקומית.</p>
+          <p class="sub" dir="ltr">\(escape(address)) \(escape(detail))</p>
 
+        \(installs ? "" : "<div class=\"card warncard\">התקנה מהדף דורשת תעודה חתומה על ידי רשות מהימנה, ואין לאפליקציה כזו כרגע. אפשר להוריד את הקובץ ולהתקין אותו ב-altpair.</div>")
+        \(caAvailable ? "<div class=\"card\"><div class=\"name\">להפעיל התקנה מהדף</div><p class=\"hint\">במכשיר הזה: התקן את התעודה של השרת, ואז הפעל אמון מלא בהגדרות ← כללי ← אודות ← הגדרות אמון בתעודות. אחר כך ההתקנה תעבוד.</p><a class=\"install\" href=\"ca.mobileconfig\">התקן את התעודה</a></div>" : "")
           <div class="card">
         \(rows)
           </div>
